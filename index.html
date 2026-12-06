@@ -1042,13 +1042,8 @@ function hideLoginScreen() {
   lo.classList.add('hidden');
   lo.style.display = 'none';
   document.getElementById('appContent').style.display = '';
-  // 주일 드롭다운 초기화 + 그래프 초기화 + 자동 백업
-  setTimeout(() => {
-    initSundayPicker();
-    setDate(true);
-    setTimeout(() => renderTrendChart(), 500);
-    // Automatic backup runs only after verified server load.
-  }, 100);
+  initSundayPicker();
+  setDate(true);
 }
 
 function updateUserInfo(user) {
@@ -1188,7 +1183,6 @@ window.loadFromCloud=async function(showMsg=false){
     const enrichment=applySheets(next,rows);
     state=next;cloudBase=data;editBase=clone(next);dirty=false;pendingRemote=null;
     cloudReady=true;blockedReason='';loading=false;setEditable(true);
-    if(data.currentDate&&Number.isInteger(data.currentDate.y)&&Number.isInteger(data.currentDate.m)&&Number.isInteger(data.currentDate.d))currentDate={...data.currentDate};
     rememberSavedDate(data);renderLoaded();
     setConnStatus('online','실시간 연결됨');setStatus('서버 확인 완료 ✓','saved');
     showSafety(!membersOf(state).length?'서버 명단이 비어 있습니다. 구성원을 등록한 뒤 저장하세요':enrichment.ambiguous?'동명이인 출석은 자동 반영하지 않았습니다. 직접 확인해 주세요':'');
@@ -1385,8 +1379,7 @@ function getAtt(m, dk) {
 
 // att 값 설정: 같은 버튼 재클릭 시 취소 없이 유지 (결석이 기본이므로 null 없음)
 function setAttVal(m, dk, status) {
-  // 이미 선택된 값을 다시 누르면 결석(기본값)으로 되돌림
-  const newVal = m.att[dk] === status ? 'abs' : status;
+  const newVal = status;
   m.att[dk] = newVal;
   // 출석으로 바뀌면 결석 사유는 의미가 없으므로 삭제
   if (newVal === 'att' && m.absReason) {
@@ -1984,75 +1977,25 @@ let trendChart = null;
 // setTrendPeriod 삭제 - dashPeriod와 연동
 
 function getTrendData() {
-  const now = new Date();
+  const now = seoulToday();
   const curY = now.getFullYear();
-  const allSundays = getSundaysOfYear(curY-1).concat(getSundaysOfYear(curY));
   const labels = [], sundayData = [], cellData = [], newData = [];
   const all = getAllMembers4();
-  const startDate = new Date(2026, 3, 19); // 데이터 시작일
-
-  // 대시보드 통계기간과 연동
-  const period = dashPeriod;
-  const y = parseInt(document.getElementById('dashYear')?.value || curY);
-  const m = parseInt(document.getElementById('dashMonth')?.value || now.getMonth()+1);
-  const q = parseInt(document.getElementById('dashQuarter')?.value || Math.ceil((now.getMonth()+1)/3));
-
-  if(period === 'week') {
-    // 주간: 2026-04-19부터 현재까지 모든 주일 표시
-    const recent = allSundays.filter(s => s >= startDate && s <= now);
-    recent.forEach(s => {
-      const dk = dateToKey(s);
-      const prevDay = new Date(s); prevDay.setDate(s.getDate()-1);
-      const cdk = 'cell-'+dateToKey(prevDay);
-      labels.push(`${s.getMonth()+1}/${s.getDate()}`);
-      sundayData.push(all.filter(({m:mem}) => (mem.att[dk]||'abs')==='att').length);
-      cellData.push(all.filter(({m:mem}) => (mem.att[cdk]||'abs')==='att').length);
-      newData.push(all.filter(({m:mem}) => mem.newDate === dk).length);
-    });
-  } else if(period === 'month') {
-    // 월간: 선택된 월의 주일들 표시
-    const monthSundays = allSundays.filter(s =>
-      s.getFullYear()===y && s.getMonth()+1===m && s>=startDate && s<=now
-    );
-    monthSundays.forEach(s => {
-      const dk = dateToKey(s);
-      const prevDay = new Date(s); prevDay.setDate(s.getDate()-1);
-      const cdk = 'cell-'+dateToKey(prevDay);
-      labels.push(`${m}/${s.getDate()}`);
-      sundayData.push(all.filter(({m:mem}) => (mem.att[dk]||'abs')==='att').length);
-      cellData.push(all.filter(({m:mem}) => (mem.att[cdk]||'abs')==='att').length);
-      newData.push(all.filter(({m:mem}) => mem.newDate === dk).length);
-    });
-  } else if(period === 'quarter') {
-    // 분기별: 선택된 분기의 주일들 표시
-    const qSundays = allSundays.filter(s =>
-      s.getFullYear()===y && Math.ceil((s.getMonth()+1)/3)===q && s>=startDate && s<=now
-    );
-    qSundays.forEach(s => {
-      const dk = dateToKey(s);
-      const prevDay = new Date(s); prevDay.setDate(s.getDate()-1);
-      const cdk = 'cell-'+dateToKey(prevDay);
-      labels.push(`${s.getMonth()+1}/${s.getDate()}`);
-      sundayData.push(all.filter(({m:mem}) => (mem.att[dk]||'abs')==='att').length);
-      cellData.push(all.filter(({m:mem}) => (mem.att[cdk]||'abs')==='att').length);
-      newData.push(all.filter(({m:mem}) => mem.newDate === dk).length);
-    });
-  } else {
-    // 연간: 선택된 연도의 주일들 표시
-    const ySundays = allSundays.filter(s =>
-      s.getFullYear()===y && s>=startDate && s<=now
-    );
-    ySundays.forEach(s => {
-      const dk = dateToKey(s);
-      const prevDay = new Date(s); prevDay.setDate(s.getDate()-1);
-      const cdk = 'cell-'+dateToKey(prevDay);
-      labels.push(`${s.getMonth()+1}/${s.getDate()}`);
-      sundayData.push(all.filter(({m:mem}) => (mem.att[dk]||'abs')==='att').length);
-      cellData.push(all.filter(({m:mem}) => (mem.att[cdk]||'abs')==='att').length);
-      newData.push(all.filter(({m:mem}) => mem.newDate === dk).length);
-    });
+  const startDate = new Date(2026, 3, 19);
+  const dates = dashPeriod === 'week'
+    ? [...getSundaysOfYear(curY-1), ...getSundaysOfYear(curY)]
+    : getPeriodKeys().map(key => {
+        const [y,m,d] = key.split('-').map(Number);
+        return new Date(y,m-1,d);
+      });
+  for (const sunday of dates.filter(date => date >= startDate && date <= now)) {
+    const dk = dateToKey(sunday);
+    const cellKeys = getCellPeriodKeys([dk]);
+    labels.push(`${sunday.getMonth()+1}/${sunday.getDate()}`);
+    sundayData.push(hasAttendance(all,[dk]) ? aggStats(all,[dk]).attC : null);
+    cellData.push(hasAttendance(all,cellKeys) ? aggStatsCellWeek(all,[dk]).attC : null);
+    newData.push(all.filter(({m}) => m.newDate === dk).length);
   }
-
   return {labels, sundayData, cellData, newData};
 }
 
@@ -2150,7 +2093,7 @@ function initDashControls() {
 
   // 연도 옵션: 최초 1회만 생성
   if (!yr.options.length) {
-    for (let y = now.getFullYear(); y >= now.getFullYear()-4; y--)
+    for (let y = Math.max(now.getFullYear(),currentDate.y); y >= Math.min(now.getFullYear(),currentDate.y)-4; y--)
       yr.innerHTML += `<option value="${y}">${y}년</option>`;
     yr.value = currentDate.y;
   }
@@ -2162,7 +2105,7 @@ function initDashControls() {
   }
   // 분기 기본값: 항상 현재 분기로 설정
   const curQ = Math.ceil(currentDate.m/3);
-  qt.value = String(curQ);
+  if (!qt.dataset.initialized) { qt.value = String(curQ); qt.dataset.initialized = "1"; }
 
   // 주간 셀렉트: 연도가 바뀌었거나 처음 생성할 때만 재생성
   const wkSelY = parseInt(yr.value || currentDate.y);
@@ -2201,6 +2144,7 @@ function initDashControls() {
 
 window.setPeriod = function(p) {
   dashPeriod = p;
+  if (p==='week') applyPickerDate(getDateKey());
   document.querySelectorAll('.period-btn').forEach(b=>b.classList.remove('active-period'));
   const btnMap = {week:'btnWeek', month:'btnMonth', quarter:'btnQuarter', year:'btnYear'};
   const btn = document.getElementById(btnMap[p]);
@@ -2281,6 +2225,10 @@ function getCellPeriodKeys(sundayKeys) {
   return allKeys;
 }
 
+function hasAttendance(all, keys) {
+  return all.some(({m}) => keys.some(key => ATT.includes(m.att[key])));
+}
+
 function aggStats(all, keys) {
   const total = all.length;
   if (!keys.length || !total) return {total,attC:0,absC:0,onC:0,pct:0,sessions:0};
@@ -2345,10 +2293,7 @@ function aggStatsCellWeek(all, sundayKeys) {
 
 function renderDash() {
   const keys = getPeriodKeys();
-  const ckeys = getCellPeriodKeys(keys);
   const all = getAllMembers();
-  const s = aggStats(all, keys);
-  const cs = aggStatsCellWeek(all, keys); // 주 단위 셀출석 집계
   const label = getPeriodLabel();
   // 셀출석 날짜 레이블: 현재 주일 기준 전주 날짜
   // 셀출석 헤더: 주일출석과 동일한 주차로 표시 (실제 날짜는 cellDateKey)
@@ -2359,20 +2304,14 @@ function renderDash() {
 
   // 오늘까지 지나간 주일만 분모로 사용
   // 데이터 시작: 2026-04-19, 오늘까지의 주일만 카운트
-  const today = new Date();
+  const today = seoulToday();
   const startDate = new Date(2026, 3, 19); // 2026-04-19
   const pastKeys = keys.filter(dk => {
     const [ky,km,kd] = dk.split('-').map(Number);
     const kDate = new Date(ky, km-1, kd);
     return kDate >= startDate && kDate <= today;
   });
-  const pastCkeys = ckeys.filter(ck => {
-    const dk = ck.replace('cell-','');
-    const [ky,km,kd] = dk.split('-').map(Number);
-    const kDate = new Date(ky, km-1, kd);
-    return kDate >= startDate && kDate <= today;
-  });
-  const sessions = pastKeys.length || 1;
+  const sessions = pastKeys.length;
 
   document.getElementById('dashPeriodLabel').textContent = isWeek ? `(${label})` : `(${label} · 주일 ${sessions}회)`;
 
@@ -2385,39 +2324,37 @@ function renderDash() {
   window._dashNewMembers = newMemberRows;
   window._dashNewMemberLabel = isWeek ? label : `${label} · 새신자 합계`;
 
-  // 오늘까지 지나간 주일별 출석/결석 집계
-  const weeklyAtt     = pastKeys.map(dk => allM4.filter(({m}) => (m.att[dk]||'abs')==='att').length);
-  const weeklyAbs     = pastKeys.map(dk => allM4.filter(({m}) => (m.att[dk]||'abs')==='abs').length);
-  const weeklyCellAtt = pastCkeys.map(ck => allM4.filter(({m}) => (m.att[ck]||'abs')==='att').length);
-  const weeklyCellAbs = pastCkeys.map(ck => allM4.filter(({m}) => (m.att[ck]||'abs')==='abs').length);
-
-  // 분모: 오늘까지 지나간 주일 수 (데이터 없어도 포함)
-  const sunSessCnt  = pastKeys.length  || 1;
-  const cellSessCnt = pastCkeys.length || 1;
-
-  const peakTotal = allM4.length;
-
-  const avgSunAtt  = isWeek ? s.attC  : Math.round(weeklyAtt.reduce((a,b)=>a+b,0)  / sunSessCnt);
-  const avgSunAbs  = isWeek ? s.absC  : Math.round(weeklyAbs.reduce((a,b)=>a+b,0)  / sunSessCnt);
-  const avgSunPct  = isWeek ? s.pct   : (peakTotal ? Math.round(avgSunAtt/peakTotal*100) : 0);
-  const avgCellAtt = isWeek ? cs.attC : Math.round(weeklyCellAtt.reduce((a,b)=>a+b,0) / cellSessCnt);
-  const avgCellAbs = isWeek ? cs.absC : Math.round(weeklyCellAbs.reduce((a,b)=>a+b,0) / cellSessCnt);
-  const avgCellPct = isWeek ? cs.pct  : (peakTotal ? Math.round(avgCellAtt/peakTotal*100) : 0);
+  // 기록이 있는 주만 집계한다. 셀은 월~토 중 한 번이라도 참석하면 한 주 출석이다.
+  const periodWeeks = isWeek ? keys : pastKeys;
+  const sundayWeeks = periodWeeks.filter(k => hasAttendance(all,[k]));
+  const cellWeeks = periodWeeks.filter(k => hasAttendance(all,getCellPeriodKeys([k])));
+  const sundayTotals = aggStats(all, sundayWeeks);
+  const cellTotals = aggStatsCellWeek(all, cellWeeks);
+  const average = (total, weeks) => weeks.length ? Math.round(total/weeks.length) : '미집계';
+  const avgSunAtt = average(sundayTotals.attC, sundayWeeks);
+  const avgSunAbs = average(sundayTotals.absC, sundayWeeks);
+  const avgCellAtt = average(cellTotals.attC, cellWeeks);
+  const avgCellAbs = average(cellTotals.absC, cellWeeks);
+  const avgSunPct = sundayWeeks.length ? sundayTotals.pct+'%' : '미집계';
+  const avgCellPct = cellWeeks.length ? cellTotals.pct+'%' : '미집계';
+  const peakTotal = all.length;
+  if (!isWeek) document.getElementById('dashPeriodLabel').textContent =
+    `(${label} · 기록된 주일 ${sundayWeeks.length}회 · 셀 ${cellWeeks.length}주)`;
 
   // 요약 카드
   document.getElementById('topStats').innerHTML=`
     <div class="stat-card"><div class="stat-num">${peakTotal}</div><div class="stat-lbl">전체 인원</div></div>
-    <div class="stat-card"><div class="stat-num" style="color:#3B6D11;">${avgSunPct}%</div><div class="stat-lbl">${isWeek?'주일출석률':'주일 평균 출석률'}</div></div>
-    <div class="stat-card"><div class="stat-num" style="color:#185FA5;">${avgCellPct}%</div><div class="stat-lbl">${isWeek?'셀출석률':'셀 평균 출석률'}</div></div>
+    <div class="stat-card"><div class="stat-num" style="color:#3B6D11;">${avgSunPct}</div><div class="stat-lbl">${isWeek?'주일출석률':'주일 평균 출석률'}</div></div>
+    <div class="stat-card"><div class="stat-num" style="color:#185FA5;">${avgCellPct}</div><div class="stat-lbl">${isWeek?'셀출석률':'셀 평균 출석률'}</div></div>
     <div class="stat-card"><div class="stat-num" style="color:#3B6D11;">${avgSunAtt}</div><div class="stat-lbl">${isWeek?'주일출석 합계':'주일 평균 출석'}</div></div>
-    <div class="stat-card"><div class="stat-num" style="color:#A32D2D;">${isWeek?s.absC:avgSunAbs}</div><div class="stat-lbl">${isWeek?'주일결석 합계':'주일 평균 결석'}</div></div>`;
+    <div class="stat-card"><div class="stat-num" style="color:#A32D2D;">${avgSunAbs}</div><div class="stat-lbl">${isWeek?'주일결석 합계':'주일 평균 결석'}</div></div>`;
 
 
 
   // ── 네트별 주일출석 막대그래프 (출석 숫자 기준) ──
   {
     const netBarData = [];
-    const netPastKeys = pastKeys.length ? pastKeys : keys;
+    const netPastKeys = sundayWeeks;
     NETS.forEach(net => {
       const ms = [
         ...(state.nets[net]?.members || []),
@@ -2456,7 +2393,7 @@ function renderDash() {
             <div style="height:100%;width:${barW}%;background:${color};border-radius:6px;transition:width .5s ease;"></div>
           </div>
           <div style="font-size:12px;font-weight:700;color:${color};text-align:right;white-space:nowrap;">
-            ${d.attCount}명 <span style="font-size:11px;font-weight:400;color:var(--text2);">/ ${d.total}명</span>
+            ${sundayWeeks.length ? d.attCount+'명' : '미집계'} <span style="font-size:11px;font-weight:400;color:var(--text2);">/ ${d.total}명</span>
           </div>
         </div>`;
     }).join('');
@@ -2484,7 +2421,7 @@ function renderDash() {
       <div style="font-size:13px;font-weight:600;margin-bottom:10px;">주일출석 (${label})</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <div style="text-align:center;padding:.8rem 1.2rem;background:#EAF3DE;border-radius:8px;flex:1;"><div style="font-size:20px;font-weight:600;color:#3B6D11;">${avgSunAtt}</div><div style="font-size:11px;color:#3B6D11;">${isWeek?'출석':'평균 출석'}</div></div>
-        <div style="text-align:center;padding:.8rem 1.2rem;background:#FCEBEB;border-radius:8px;flex:1;"><div style="font-size:20px;font-weight:600;color:#A32D2D;">${isWeek?s.absC:avgSunAbs}</div><div style="font-size:11px;color:#A32D2D;">${isWeek?'결석':'평균 결석'}</div></div>
+        <div style="text-align:center;padding:.8rem 1.2rem;background:#FCEBEB;border-radius:8px;flex:1;"><div style="font-size:20px;font-weight:600;color:#A32D2D;">${avgSunAbs}</div><div style="font-size:11px;color:#A32D2D;">${isWeek?'결석':'평균 결석'}</div></div>
         <button type="button" onclick="showDashNewMembers()" title="새신자 상세 보기" style="text-align:center;padding:.8rem 1.2rem;background:#FEF3E2;border:1px solid #f3d59b;border-radius:8px;flex:1;min-width:110px;height:auto;cursor:pointer;">
           <div style="font-size:20px;font-weight:700;color:#c8973a;">${newCount}</div>
           <div style="font-size:11px;color:#c8973a;">${isWeek?'새신자':'새신자 합계'}</div>
@@ -2495,7 +2432,7 @@ function renderDash() {
       <div style="font-size:13px;font-weight:600;margin-bottom:10px;">셀출석 (${cellLabel})</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <div style="text-align:center;padding:.8rem 1.2rem;background:#EAF3DE;border-radius:8px;flex:1;"><div style="font-size:20px;font-weight:600;color:#3B6D11;">${avgCellAtt}</div><div style="font-size:11px;color:#3B6D11;">${isWeek?'출석':'평균 출석'}</div></div>
-        <div style="text-align:center;padding:.8rem 1.2rem;background:#FCEBEB;border-radius:8px;flex:1;"><div style="font-size:20px;font-weight:600;color:#A32D2D;">${isWeek?cs.absC:avgCellAbs}</div><div style="font-size:11px;color:#A32D2D;">${isWeek?'결석':'평균 결석'}</div></div>
+        <div style="text-align:center;padding:.8rem 1.2rem;background:#FCEBEB;border-radius:8px;flex:1;"><div style="font-size:20px;font-weight:600;color:#A32D2D;">${avgCellAbs}</div><div style="font-size:11px;color:#A32D2D;">${isWeek?'결석':'평균 결석'}</div></div>
       </div>
     </div>`;
 
@@ -2562,11 +2499,14 @@ window.toggleDashNet = function(net) {
 
 function renderDashMembers() {
   const keys = getPeriodKeys();
-  const ckeys = getCellPeriodKeys(keys);
   const dk = getDateKey();
   // 셀출석: 해당 주 월~토 중 입력된 데이터 키 사용
-  const cdk = getCellDateKey();
-  const cdkWeekKeys = getCellWeekKeys(); // 월~토 전체 키
+  const cdkWeekKeys = getCellWeekKeys();
+  const all = getAllMembers();
+  const sundayRecorded = hasAttendance(all,[dk]);
+  const cellRecorded = hasAttendance(all,cdkWeekKeys);
+  const sundayWeeks = keys.filter(k => hasAttendance(all,[k]));
+  const cellWeekGroups = keys.map(k => getCellPeriodKeys([k])).filter(group => hasAttendance(all,group));
   const search = document.getElementById('dashSearch')?.value.toLowerCase() || '';
   const filterNet = document.getElementById('dashFilterNet')?.value || '';
   const nets = filterNet ? [filterNet] : NETS;
@@ -2613,19 +2553,19 @@ function renderDashMembers() {
     const attColor = attPct >= 80 ? '#3B6D11' : attPct >= 50 ? '#854F0B' : '#A32D2D';
 
     const memberRows = isOpen ? rows.map(({net:rNet, g12, c144, cell, m}) => {
-      const sAtt = m.att[dk] !== undefined ? m.att[dk] : 'abs';
+      const sAtt = sundayRecorded ? getAtt(m,dk) : 'pending';
       // 해당 주 월~토 중 하나라도 출석이면 출석으로 표시
       const cAttAny = cdkWeekKeys.find(k => (m.att[k]||'abs')==='att');
-      const cAtt = cAttAny ? 'att' : 'abs';
-      const sundayBadge = `<span style="font-size:11px;padding:2px 8px;border-radius:10px;background:${ATT_BG2[sAtt]};color:${ATT_COLOR[sAtt]};font-weight:500;">${ATT_LBL[sAtt]}</span>`;
-      const cellBadge   = `<span style="font-size:11px;padding:2px 8px;border-radius:10px;background:${ATT_BG2[cAtt]};color:${ATT_COLOR[cAtt]};font-weight:500;">${ATT_LBL[cAtt]}</span>`;
-      const sAttTotal = keys.filter(k=>(m.att[k]!==undefined?m.att[k]:'abs')==='att').length;
-      const sAbsTotal = keys.filter(k=>(m.att[k]!==undefined?m.att[k]:'abs')==='abs').length;
-      const cAttTotal = ckeys.filter(k=>(m.att[k]!==undefined?m.att[k]:'abs')==='att').length;
-      const cAbsTotal = ckeys.filter(k=>(m.att[k]!==undefined?m.att[k]:'abs')==='abs').length;
+      const cAtt = cAttAny ? 'att' : cellRecorded ? 'abs' : 'pending';
+      const sundayBadge = `<span style="font-size:11px;padding:2px 8px;border-radius:10px;background:${ATT_BG2[sAtt]||'var(--bg2)'};color:${ATT_COLOR[sAtt]||'var(--text2)'};font-weight:500;">${ATT_LBL[sAtt]||'미집계'}</span>`;
+      const cellBadge   = `<span style="font-size:11px;padding:2px 8px;border-radius:10px;background:${ATT_BG2[cAtt]||'var(--bg2)'};color:${ATT_COLOR[cAtt]||'var(--text2)'};font-weight:500;">${ATT_LBL[cAtt]||'미집계'}</span>`;
+      const sAttTotal = sundayWeeks.filter(k => m.att[k]==='att').length;
+      const sAbsTotal = sundayWeeks.length - sAttTotal;
+      const cAttTotal = cellWeekGroups.filter(group => group.some(k => m.att[k]==='att')).length;
+      const cAbsTotal = cellWeekGroups.length - cAttTotal;
       const periodSummary = keys.length > 1
         ? `<span style="font-size:10px;color:var(--success-text);">출석 ${sAttTotal}회</span><span style="font-size:10px;color:var(--danger-text);margin-left:4px;">결석 ${sAbsTotal}회</span>` : '';
-      const cellPeriodSummary = ckeys.length > 1
+      const cellPeriodSummary = keys.length > 1
         ? `<span style="font-size:10px;color:var(--success-text);">출석 ${cAttTotal}회</span><span style="font-size:10px;color:var(--danger-text);margin-left:4px;">결석 ${cAbsTotal}회</span>` : '';
       const sundayBtns = ATT.map(s =>
         `<button class="att-btn ${(sAtt||'abs')===s?s:''}" style="font-size:10px;padding:2px 7px;"
@@ -2681,7 +2621,7 @@ window.setMemberAtt = function(net, g12, c144, cell, id, type, status) {
   else { m=(state.nets[net]?.g12[g12]?.c144[c144]?.c1728[cell]?.members||[]).find(x=>x.id==id); }
   if(!m) return;
   setAttVal(m, dk, status);
-  renderDashMembers();
+  renderDash();
   saveToCloud();
 };
 
@@ -3160,10 +3100,18 @@ window.addMember = function() {
 
 
 // ── 주일 드롭다운 초기화 및 이벤트 ─────────────────────
+function seoulToday() {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone:'Asia/Seoul', year:'numeric', month:'numeric', day:'numeric'
+  }).formatToParts(new Date());
+  const value = type => Number(parts.find(part => part.type === type).value);
+  return new Date(value('year'), value('month')-1, value('day'));
+}
+
 function initSundayPicker() {
   const picker = document.getElementById('sundayPicker');
   if(!picker) return;
-  const today = new Date();
+  const today = seoulToday();
   const y = today.getFullYear();
   // 현재 연도 + 전년도 주일 목록
   const allSundays = [...getSundaysOfYear(y-1), ...getSundaysOfYear(y)];
@@ -3191,25 +3139,12 @@ function applyPickerDate(val) {
   if(!val) return;
   const [y,m,d] = val.split('-').map(Number);
   currentDate = {y,m,d};
-  // curDate 텍스트도 즉시 동기화
-  const days=['일','월','화','수','목','금','토'];
-  const dowIdx = new Date(y,m-1,d).getDay();
-  const dow = days[dowIdx];
-  const dowColor = dowIdx===0?'#A32D2D':dowIdx===6?'#185FA5':'var(--text)';
-  const curDateEl = document.getElementById('curDate');
-  if(curDateEl) curDateEl.innerHTML =
-    `${y}년 ${m}월 ${d}일 <span style="color:${dowColor};">(${dow}요일)</span>`;
-  // dashWeek 드롭다운도 동기화
-  const wkEl = document.getElementById('dashWeek');
-  if(wkEl && wkEl.options.length > 0) {
-    const sundays = getSundaysOfYear(y);
-    const targetKey = `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
-    const idx = sundays.findIndex(s => dateToKey(s) === targetKey);
-    if(idx >= 0) wkEl.value = String(idx);
-  }
-  // dashYear도 동기화
-  const yrEl = document.getElementById('dashYear');
-  if(yrEl) yrEl.value = String(y);
+  document.getElementById('sundayPicker').value = val;
+  document.getElementById('dashYear').value = String(y);
+  initDashControls();
+  document.getElementById('dashMonth').value = String(m);
+  document.getElementById('dashQuarter').value = String(Math.ceil(m/3));
+  document.getElementById('dashWeek').value = String(getWeekIndex(y,m,d));
 }
 
 window.onSundayPickerChange = function() {
@@ -3301,9 +3236,8 @@ document.addEventListener('DOMContentLoaded', function() {
   if(moEl) moEl.addEventListener('change', function() { onPeriodChange(); });
   if(qtEl) qtEl.addEventListener('change', function() { onPeriodChange(); renderTrendChart(); });
   if(wkEl) wkEl.addEventListener('change', function() {
-    renderDash();
-    renderDashMembers();
-    renderTrendChart();
+    const sunday = getSundaysOfYear(Number(yrEl.value))[Number(wkEl.value)];
+    if (sunday) { applyPickerDate(dateToKey(sunday)); setDate(false); }
   });
   // 구성원 추가 - 단계별 셀렉트 연동
   const nmNet = document.getElementById('newMemberNet');
