@@ -888,6 +888,7 @@ function blockWrites(message){
 }
 function normalizeState(raw){
   const parsed=parseState(raw);
+  for (const member of membersOf(parsed)) { member.att ??= {}; member.courses ??= {}; }
   NETS.forEach(n=>{parsed.nets[n]??={g12:{},members:[]};parsed.nets[n].g12??={};parsed.nets[n].members??=[];});
   return parsed;
 }
@@ -1137,7 +1138,12 @@ window.saveToCloud=async function(){
   if(epoch!==sessionEpoch)return false;
   if(ok&&cloudReady){
     if(hasEdits())return saveToCloud();
-    if(pendingRemote){pendingRemote=null; // Refresh is explicit after conflicts; next save always reads server.
+    if (pendingRemote) {
+      const latest = pendingRemote;
+      pendingRemote = null;
+      if (Number(latest.revision) > Number(cloudBase.revision)) {
+        try { acceptRemote(latest); } catch (e) { blockWrites(e.message); return false; }
+      }
     }
   }
   return ok;
@@ -1305,7 +1311,8 @@ window.importJSON = function(e) {
 
 window.exportCSV = function() {
   const dk = getDateKey();
-  const rows = [['네트','G12','144셀','1728셀','이름','출석상태','새신자일','출타교인',...COURSES]];
+  const cellKeys = getCellWeekKeys();
+  const rows = [['네트','G12','144셀','1728셀','이름','출석상태','새신자일','출타교인',...COURSES,'셀출석상태']];
   getAllMembers4(true).forEach(({net,g12,c144,c1728,m}) => {
     const row = [
       net+'네트',
@@ -1318,6 +1325,7 @@ window.exportCSV = function() {
       m.absent ? '예' : ''
     ];
     COURSES.forEach(c => row.push(m.courses?.[c] ? '이수' : '미이수'));
+    row.push(ATT_LBL[cellWeekStatus(m,cellKeys)] || '미체크');
     rows.push(row);
   });
   const csvEscape = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -1389,21 +1397,30 @@ function setAttVal(m, dk, status) {
 
 // 해당 주일 기준 전주 월~토 키 목록 반환
 function getCellWeekKeys() {
-  const {y,m,d} = currentDate;
-  const sunday = new Date(y,m-1,d);
-  const keys = [];
-  for(let i=6; i>=1; i--) {
-    const day = new Date(sunday);
-    day.setDate(sunday.getDate()-i);
-    keys.push('cell-'+dateToKey(day));
-  }
-  return keys; // 월~토 6개 키
+  return getCellPeriodKeys([getDateKey()]);
 }
 
 function getCellDateKey() {
   // 해당 주 토요일 키 반환 (셀출석 저장 기준)
   const keys = getCellWeekKeys();
   return keys[keys.length-1];
+}
+
+function cellWeekStatus(member, keys) {
+  if (keys.some(key => member.att[key] === 'att')) return 'att';
+  if (keys.some(key => member.att[key] === 'abs')) return 'abs';
+  return '';
+}
+
+function setCellWeekStatus(member, keys, status) {
+  const attendedDays = keys.filter(key => member.att[key] === 'att');
+  if (status === 'abs') {
+    for (const key of attendedDays) setAttVal(member, key, 'abs');
+  }
+  if (!attendedDays.length) setAttVal(member, keys[keys.length-1], status);
+  if (status === 'att' && member.absReason) {
+    for (const key of keys) delete member.absReason[key];
+  }
 }
 
 function getDateKey() {
@@ -1504,7 +1521,7 @@ function makeSundayMemberCard(net, g12, c144, cell, m, dk, search) {
   const reason = (m.absReason && m.absReason[dk]) || '';
   return `<div class="member-card">
     <div class="member-name">${m.name}</div>
-    <div class="att-btns">${ATT.map(s=>`<button class="att-btn ${getAtt(m,dk)===s?s:''}" onclick="setSundayAtt('${net}','${g12}','${c144}','${cell}','${m.id}','${s}')">${ATT_LBL[s]}</button>`).join('')}
+    <div class="att-btns">${ATT.map(s=>`<button class="att-btn ${m.att[dk]===s?s:''}" onclick="setSundayAtt('${net}','${g12}','${c144}','${cell}','${m.id}','${s}')">${ATT_LBL[s]}</button>`).join('')}
     ${isAbs?`<button class="att-btn" style="${reason?'background:var(--warn-bg);color:var(--warn-text);border-color:var(--warn-border);':''}" onclick="openAbsReasonModal('sunday','${net}','${g12}','${c144}','${cell}','${m.id}')">📝${reason?' 사유 있음':' 사유 입력'}</button>`:''}</div>
     <div style="font-size:11px;color:var(--text2);margin-bottom:3px;">교육과정 이수:</div>
     <div class="course-chips">${COURSES.map((c,i)=>`<span class="course-chip ${m.courses[c]?'done':''}" onclick="toggleCourse('${net}','${g12}','${c144}','${cell}','${m.id}','${c}')">${COURSE_SHORT[i]}</span>`).join('')}</div>
@@ -1512,11 +1529,12 @@ function makeSundayMemberCard(net, g12, c144, cell, m, dk, search) {
 }
 
 function makeCellMemberCard(net, g12, c144, cell, m, dk) {
-  const isAbs = getAtt(m,dk) === 'abs';
+  const status = cellWeekStatus(m,getCellWeekKeys());
+  const isAbs = status !== 'att';
   const reason = (m.absReason && m.absReason[dk]) || '';
   return `<div class="member-card">
     <div class="member-name">${m.name}</div>
-    <div class="att-btns">${ATT.map(s=>`<button class="att-btn ${getAtt(m,dk)===s?s:''}" onclick="setCellAtt('${net}','${g12}','${c144}','${cell}','${m.id}','${s}')">${ATT_LBL[s]}</button>`).join('')}
+    <div class="att-btns">${ATT.map(s=>`<button class="att-btn ${status===s?s:''}" onclick="setCellAtt('${net}','${g12}','${c144}','${cell}','${m.id}','${s}')">${ATT_LBL[s]}</button>`).join('')}
     ${isAbs?`<button class="att-btn" style="${reason?'background:var(--warn-bg);color:var(--warn-text);border-color:var(--warn-border);':''}" onclick="openAbsReasonModal('cell','${net}','${g12}','${c144}','${cell}','${m.id}')">📝${reason?' 사유 있음':' 사유 입력'}</button>`:''}</div>
   </div>`;
 }
@@ -1551,7 +1569,7 @@ function renderSunday() {
     Object.values(g12Data).forEach(gd=>{
       const all=[...(gd?.members||[]),...Object.values(gd?.c144||{}).flatMap(d144=>[...(d144?.members||[]),...Object.values(d144?.c1728||{}).flatMap(d1728=>d1728?.members||[])])];
       netTotal+=all.filter(m=>!m.absent&&(!search||String(m.name||'').toLowerCase().includes(search))).length;
-      netAttC+=all.filter(m=>(!search||String(m.name||'').toLowerCase().includes(search))&&(m.att[dk]||'abs')==='att').length;
+      netAttC+=all.filter(m=>!m.absent&&(!search||String(m.name||'').toLowerCase().includes(search))&&(m.att[dk]||'abs')==='att').length;
     });
     if(!netTotal) return;
 
@@ -1583,7 +1601,7 @@ function renderSunday() {
         Object.values(c144Data).forEach(d144=>{
           const all=[...(d144?.members||[]),...Object.values(d144?.c1728||{}).flatMap(d1728=>d1728?.members||[])];
           g12Total+=all.filter(m=>!m.absent&&(!search||String(m.name||'').toLowerCase().includes(search))).length;
-          g12AttC+=all.filter(m=>(!search||String(m.name||'').toLowerCase().includes(search))&&(m.att[dk]!==undefined?m.att[dk]:'abs')==='att').length;
+          g12AttC+=all.filter(m=>!m.absent&&(!search||String(m.name||'').toLowerCase().includes(search))&&(m.att[dk]!==undefined?m.att[dk]:'abs')==='att').length;
         });
         if(!g12Total) return;
         const g12Pct=Math.round(g12AttC/g12Total*100);
@@ -1702,20 +1720,13 @@ window.setSundayAtt = function(net,g12,c144,c1728,id,status) {
 
 window.markAllSunday = function(status) {
   if(status==='abs'&&!confirm('선택한 범위의 교인을 모두 결석으로 바꿀까요?'))return;
-  const dk=getDateKey();
-  const filterNet=document.getElementById('sundayFilterNet')?.value||'';
-  (filterNet?[filterNet]:NETS).forEach(net=>{
-    (state.nets[net]?.members||[]).forEach(m=>m.att[dk]=status);
-    Object.values(state.nets[net]?.g12||{}).forEach(gd=>{
-      (gd?.members||[]).forEach(m=>m.att[dk]=status);
-      Object.values(gd?.c144||{}).forEach(d144=>{
-        (d144?.members||[]).forEach(m=>m.att[dk]=status);
-        Object.values(d144?.c1728||{}).forEach(d1728=>
-          d1728.members.forEach(m=>m.att[dk]=status)
-        );
-      });
-    });
-  });
+  const keys = [getDateKey()];
+  const filterNet = document.getElementById('sundayFilterNet').value;
+  const search = document.getElementById('sundaySearch').value.toLowerCase();
+  for (const {net,m} of getAllMembers4()) {
+    if ((!filterNet || net===filterNet) && m.name.toLowerCase().includes(search))
+      setAttVal(m, keys[0], status);
+  }
   renderSunday(); saveToCloud();
 };
 
@@ -1740,7 +1751,7 @@ function renderCellAtt() {
     Object.values(g12Data).forEach(gd=>{
       const all=[...(gd?.members||[]),...Object.values(gd?.c144||{}).flatMap(d144=>[...(d144?.members||[]),...Object.values(d144?.c1728||{}).flatMap(d1728=>d1728?.members||[])])];
       netTotal+=all.filter(m=>!m.absent&&(!search||String(m.name||'').toLowerCase().includes(search))).length;
-      netAttC+=all.filter(m=>(!search||String(m.name||'').toLowerCase().includes(search))&&cellWKeys.some(k=>(m.att[k]||'abs')==='att')).length;
+      netAttC+=all.filter(m=>!m.absent&&(!search||String(m.name||'').toLowerCase().includes(search))&&cellWKeys.some(k=>(m.att[k]||'abs')==='att')).length;
     });
     if(!netTotal) return;
 
@@ -1772,7 +1783,7 @@ function renderCellAtt() {
         Object.values(c144Data).forEach(d144=>{
           const all=[...(d144?.members||[]),...Object.values(d144?.c1728||{}).flatMap(d1728=>d1728?.members||[])];
           g12Total+=all.filter(m=>!m.absent&&(!search||String(m.name||'').toLowerCase().includes(search))).length;
-          g12AttC+=all.filter(m=>(!search||String(m.name||'').toLowerCase().includes(search))&&cellWKeys.some(k=>(m.att[k]||'abs')==='att')).length;
+          g12AttC+=all.filter(m=>!m.absent&&(!search||String(m.name||'').toLowerCase().includes(search))&&cellWKeys.some(k=>(m.att[k]||'abs')==='att')).length;
         });
         if(!g12Total) return;
         const g12Pct=Math.round(g12AttC/g12Total*100);
@@ -1874,34 +1885,26 @@ function renderCellAtt() {
 }
 
 window.setCellAtt = function(net,g12,c144,c1728,id,status) {
-  // 해당 주 토요일 키로 저장
-  const _wk = getCellWeekKeys();
-  const dk = _wk[_wk.length-1];
   let m = null;
   if(!g12) { m=(state.nets[net]?.members||[]).find(x=>x.id==id); }
   else if(!c144) { m=(state.nets[net]?.g12[g12]?.members||[]).find(x=>x.id==id); }
   else if(!c1728||c1728==='(144셀직속)') { m=(state.nets[net]?.g12[g12]?.c144[c144]?.members||[]).find(x=>x.id==id); }
   else { m=(state.nets[net]?.g12[g12]?.c144[c144]?.c1728[c1728]?.members||[]).find(x=>x.id==id); }
   if(!m) return;
-  setAttVal(m, dk, status);
+  setCellWeekStatus(m, getCellWeekKeys(), status);
   renderCellAtt();
   saveToCloud();
 };
 
 window.markAllCell = function(status) {
   if(status==='abs'&&!confirm('선택한 범위의 셀출석을 모두 결석으로 바꿀까요?'))return;
-  const dk=getCellDateKey();
-  const filterNet=document.getElementById('cellFilterNet')?.value||'';
-  (filterNet?[filterNet]:NETS).forEach(net=>{
-    (state.nets[net]?.members||[]).forEach(m=>m.att[dk]=status);
-    Object.values(state.nets[net]?.g12||{}).forEach(gd=>{
-      (gd?.members||[]).forEach(m=>m.att[dk]=status);
-      Object.values(gd?.c144||{}).forEach(d144=>{
-        (d144?.members||[]).forEach(m=>m.att[dk]=status);
-        Object.values(d144?.c1728||{}).forEach(d1728=>d1728.members.forEach(m=>m.att[dk]=status));
-      });
-    });
-  });
+  const keys = getCellWeekKeys();
+  const filterNet = document.getElementById('cellFilterNet').value;
+  const search = document.getElementById('cellSearch').value.toLowerCase();
+  for (const {net,m} of getAllMembers4()) {
+    if ((!filterNet || net===filterNet) && m.name.toLowerCase().includes(search))
+      setCellWeekStatus(m, keys, status);
+  }
   renderCellAtt(); saveToCloud();
 };
 
@@ -1928,31 +1931,32 @@ function _refreshAfterAbsReason(ctx) {
   if (!ctx) return;
   if (ctx.kind === 'sunday') renderSunday();
   else renderCellAtt();
-  saveToCloud();
+  return saveToCloud();
 }
 
-window.saveAbsReason = function() {
+window.saveAbsReason = async function() {
   if (!_absReasonCtx) return;
   const m = findMemberById(_absReasonCtx.id);
   if (!m) return;
   const val = document.getElementById('absReasonInput').value.trim();
   if (!m.absReason) m.absReason = {};
-  if (val) m.absReason[_absReasonCtx.dk] = val;
+  if (val) {
+    m.absReason[_absReasonCtx.dk] = val;
+    setAttVal(m, _absReasonCtx.dk, 'abs');
+  }
   else delete m.absReason[_absReasonCtx.dk];
   const ctx = _absReasonCtx;
   closeAbsReasonModal();
-  _refreshAfterAbsReason(ctx);
-  showToast('✅ 결석 사유가 저장되었습니다');
+  if (await _refreshAfterAbsReason(ctx)) showToast('✅ 결석 사유가 저장되었습니다');
 };
 
-window.clearAbsReason = function() {
+window.clearAbsReason = async function() {
   if (!_absReasonCtx) return;
   const m = findMemberById(_absReasonCtx.id);
   if (m && m.absReason) delete m.absReason[_absReasonCtx.dk];
   const ctx = _absReasonCtx;
   closeAbsReasonModal();
-  _refreshAfterAbsReason(ctx);
-  showToast('🗑️ 결석 사유가 삭제되었습니다');
+  if (await _refreshAfterAbsReason(ctx)) showToast('🗑️ 결석 사유가 삭제되었습니다');
 };
 
 
@@ -2271,17 +2275,9 @@ function aggStatsCellWeek(all, sundayKeys) {
   let attC = 0, absC = 0;
   const sessions = sundayKeys.length;
   sundayKeys.forEach(dk => {
-    const [y,m,d] = dk.split('-').map(Number);
-    const sunday = new Date(y,m-1,d);
-    const weekKeys = [];
-    for(let i=6; i>=1; i--) {
-      const day = new Date(sunday);
-      day.setDate(sunday.getDate()-i);
-      weekKeys.push('cell-'+dateToKey(day));
-    }
+    const weekKeys = getCellPeriodKeys([dk]);
     all.forEach(({m:mem}) => {
-      // 해당 주 월~토 중 하나라도 출석이면 출석
-      const attended = weekKeys.some(ck => (mem.att[ck]||'abs')==='att');
+      const attended = cellWeekStatus(mem,weekKeys) === 'att';
       if(attended) attC++;
       else absC++;
     });
@@ -2498,13 +2494,14 @@ window.toggleDashNet = function(net) {
 };
 
 function renderDashMembers() {
-  const keys = getPeriodKeys();
+  const keys = getPeriodKeys().filter(key => dashPeriod === 'week' || (key >= '2026-04-19' && key <= dateToKey(seoulToday())));
   const dk = getDateKey();
   // 셀출석: 해당 주 월~토 중 입력된 데이터 키 사용
   const cdkWeekKeys = getCellWeekKeys();
-  const all = getAllMembers();
+  const all = getAllMembers4();
   const sundayRecorded = hasAttendance(all,[dk]);
   const cellRecorded = hasAttendance(all,cdkWeekKeys);
+  const weekly = dashPeriod === 'week';
   const sundayWeeks = keys.filter(k => hasAttendance(all,[k]));
   const cellWeekGroups = keys.map(k => getCellPeriodKeys([k])).filter(group => hasAttendance(all,group));
   const search = document.getElementById('dashSearch')?.value.toLowerCase() || '';
@@ -2516,31 +2513,8 @@ function renderDashMembers() {
   let html = '';
   nets.forEach(net => {
     if (!state.nets[net]) return;
-    const rows = [];
-    // 네트 직속
-    (state.nets[net]?.members||[]).forEach(m=>{
-      if(search && !String(m.name||'').toLowerCase().includes(search)) return;
-      rows.push({net, g12:'', c144:'', cell:'(네트직속)', m});
-    });
-    // G12/144/1728 모든 레벨
-    Object.entries(state.nets[net]?.g12||{}).forEach(([g12,gd])=>{
-      (gd?.members||[]).forEach(m=>{
-        if(search && !String(m.name||'').toLowerCase().includes(search)) return;
-        rows.push({net, g12, c144:'', cell:'(G12직속)', m});
-      });
-      Object.entries(gd?.c144||{}).forEach(([c144,d144])=>{
-        (d144?.members||[]).forEach(m=>{
-          if(search && !String(m.name||'').toLowerCase().includes(search)) return;
-          rows.push({net, g12, c144, cell:'(144셀직속)', m});
-        });
-        Object.entries(d144?.c1728||{}).forEach(([c1728,d1728])=>{
-          (d1728?.members||[]).forEach(m=>{
-            if(search && !String(m.name||'').toLowerCase().includes(search)) return;
-            rows.push({net, g12, c144, cell:c1728, m});
-          });
-        });
-      });
-    });
+    const rows = all.filter(row => row.net === net && row.m.name.toLowerCase().includes(search))
+      .map(row => ({...row, cell:row.c1728 || (row.c144 ? '(144셀직속)' : row.g12 ? '(G12직속)' : '(네트직속)')}));
     rows.sort((a,b)=>a.m.name.localeCompare(b.m.name,'ko'));
     if (!rows.length) return;
 
@@ -2548,25 +2522,23 @@ function renderDashMembers() {
     const isOpen = search ? true : (dashNetOpen[net] === true);
 
     // 출석 요약 (헤더에 표시)
-    const attCount = rows.filter(({m}) => (m.att[dk]!==undefined?m.att[dk]:'abs')==='att').length;
-    const attPct = rows.length ? Math.round(attCount/rows.length*100) : 0;
+    const attCount = sundayWeeks.reduce((total,key) => total + rows.filter(({m}) => m.att[key]==='att').length, 0);
+    const possible = rows.length * sundayWeeks.length;
+    const attPct = possible ? Math.round(attCount/possible*100) : 0;
     const attColor = attPct >= 80 ? '#3B6D11' : attPct >= 50 ? '#854F0B' : '#A32D2D';
 
     const memberRows = isOpen ? rows.map(({net:rNet, g12, c144, cell, m}) => {
       const sAtt = sundayRecorded ? getAtt(m,dk) : 'pending';
       // 해당 주 월~토 중 하나라도 출석이면 출석으로 표시
-      const cAttAny = cdkWeekKeys.find(k => (m.att[k]||'abs')==='att');
-      const cAtt = cAttAny ? 'att' : cellRecorded ? 'abs' : 'pending';
+      const cAtt = cellWeekStatus(m,cdkWeekKeys) || (cellRecorded ? 'abs' : 'pending');
       const sundayBadge = `<span style="font-size:11px;padding:2px 8px;border-radius:10px;background:${ATT_BG2[sAtt]||'var(--bg2)'};color:${ATT_COLOR[sAtt]||'var(--text2)'};font-weight:500;">${ATT_LBL[sAtt]||'미집계'}</span>`;
       const cellBadge   = `<span style="font-size:11px;padding:2px 8px;border-radius:10px;background:${ATT_BG2[cAtt]||'var(--bg2)'};color:${ATT_COLOR[cAtt]||'var(--text2)'};font-weight:500;">${ATT_LBL[cAtt]||'미집계'}</span>`;
       const sAttTotal = sundayWeeks.filter(k => m.att[k]==='att').length;
       const sAbsTotal = sundayWeeks.length - sAttTotal;
       const cAttTotal = cellWeekGroups.filter(group => group.some(k => m.att[k]==='att')).length;
       const cAbsTotal = cellWeekGroups.length - cAttTotal;
-      const periodSummary = keys.length > 1
-        ? `<span style="font-size:10px;color:var(--success-text);">출석 ${sAttTotal}회</span><span style="font-size:10px;color:var(--danger-text);margin-left:4px;">결석 ${sAbsTotal}회</span>` : '';
-      const cellPeriodSummary = keys.length > 1
-        ? `<span style="font-size:10px;color:var(--success-text);">출석 ${cAttTotal}회</span><span style="font-size:10px;color:var(--danger-text);margin-left:4px;">결석 ${cAbsTotal}회</span>` : '';
+      const periodSummary = `<span style="font-size:10px;color:var(--success-text);">출석 ${sAttTotal}회</span><span style="font-size:10px;color:var(--danger-text);margin-left:4px;">결석 ${sAbsTotal}회</span>`;
+      const cellPeriodSummary = `<span style="font-size:10px;color:var(--success-text);">출석 ${cAttTotal}회</span><span style="font-size:10px;color:var(--danger-text);margin-left:4px;">결석 ${cAbsTotal}회</span>`;
       const sundayBtns = ATT.map(s =>
         `<button class="att-btn ${(sAtt||'abs')===s?s:''}" style="font-size:10px;padding:2px 7px;"
           onclick="setMemberAtt('${net}','${g12}','${c144}','${cell}','${m.id}','sunday','${s}')">${ATT_LBL[s]}</button>`
@@ -2582,15 +2554,15 @@ function renderDashMembers() {
         </div>
         <div>
           <div style="display:flex;align-items:center;gap:5px;margin-bottom:4px;flex-wrap:wrap;">
-            <span style="font-size:11px;color:var(--text2);">주일</span>${sundayBadge}${periodSummary}
+            <span style="font-size:11px;color:var(--text2);">주일</span>${weekly ? sundayBadge : sundayWeeks.length ? periodSummary : '미집계'}
           </div>
-          <div style="display:flex;gap:3px;flex-wrap:wrap;">${sundayBtns}</div>
+          <div style="display:flex;gap:3px;flex-wrap:wrap;">${weekly ? sundayBtns : ''}</div>
         </div>
         <div>
           <div style="display:flex;align-items:center;gap:5px;margin-bottom:4px;flex-wrap:wrap;">
-            <span style="font-size:11px;color:var(--text2);">셀</span>${cellBadge}${cellPeriodSummary}
+            <span style="font-size:11px;color:var(--text2);">셀</span>${weekly ? cellBadge : cellWeekGroups.length ? cellPeriodSummary : '미집계'}
           </div>
-          <div style="display:flex;gap:3px;flex-wrap:wrap;">${cellBtns}</div>
+          <div style="display:flex;gap:3px;flex-wrap:wrap;">${weekly ? cellBtns : ''}</div>
         </div>
       </div>`;
     }).join('') : '';
@@ -2600,7 +2572,7 @@ function renderDashMembers() {
         <span style="font-size:13px;">${isOpen ? '▼' : '▶'}</span>
         <span style="font-size:14px;font-weight:600;">${net}네트</span>
         <span class="net-badge">${rows.length}명</span>
-        <span style="margin-left:auto;font-size:12px;font-weight:600;color:${attColor};">출석 ${attCount}/${rows.length} (${attPct}%)</span>
+        <span style="margin-left:auto;font-size:12px;font-weight:600;color:${attColor};">${possible ? `주일출석 ${attCount}/${possible} (${attPct}%)` : '주일 미집계'}</span>
       </div>
       ${isOpen ? `<div style="padding:0 12px 8px;">${memberRows}</div>` : ''}
     </div>`;
@@ -2611,16 +2583,14 @@ function renderDashMembers() {
 }
 
 window.setMemberAtt = function(net, g12, c144, cell, id, type, status) {
-  // 셀출석은 해당 주 토요일 키로 저장
-  const cellWK = getCellWeekKeys();
-  const dk = type === 'sunday' ? getDateKey() : cellWK[cellWK.length-1];
   let m = null;
   if(!g12) { m=(state.nets[net]?.members||[]).find(x=>x.id==id); }
   else if(!c144) { m=(state.nets[net]?.g12[g12]?.members||[]).find(x=>x.id==id); }
   else if(!cell||cell==='(144셀직속)') { m=(state.nets[net]?.g12[g12]?.c144[c144]?.members||[]).find(x=>x.id==id); }
   else { m=(state.nets[net]?.g12[g12]?.c144[c144]?.c1728[cell]?.members||[]).find(x=>x.id==id); }
   if(!m) return;
-  setAttVal(m, dk, status);
+  if (type === 'cell') setCellWeekStatus(m, getCellWeekKeys(), status);
+  else setAttVal(m, getDateKey(), status);
   renderDash();
   saveToCloud();
 };
